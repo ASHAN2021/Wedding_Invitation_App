@@ -20,7 +20,9 @@ export function Field({
   children: ReactNode;
 }) {
   return (
-    <div className={cn("grid gap-2", className)}>
+    // content-start: in a row of fields, a shorter field keeps its label and control at the top
+    // instead of spreading them over the height of the tallest one.
+    <div className={cn("grid content-start gap-2", className)}>
       <Label htmlFor={id}>{label}</Label>
       {children}
       {error ? (
