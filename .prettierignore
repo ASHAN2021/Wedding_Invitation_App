@@ -1,0 +1,10 @@
+node_modules
+.next
+src/generated
+prisma/migrations
+public
+.postgres-data
+playwright-report
+test-results
+package-lock.json
+docs/PROJECT_PROMPT.md

@@ -1,0 +1,482 @@
+// Database schema for the Digital Wedding Invitation Platform.
+// Source of truth: docs/PROJECT_PROMPT.md, Section 9. Deviations are recorded in docs/DECISIONS.md.
+//
+// Conventions
+// - ids are cuid() strings; every table has createdAt/updatedAt (history/log tables only createdAt).
+// - All DateTime values are stored in UTC. Wedding times are shown in Asia/Colombo (Wedding.timezone).
+// - Wedding and Guest are soft-deleted via deletedAt.
+// - Per-language JSON fields use the Lang enum keys: { "EN": "...", "SI": "...", "TA": "..." }.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum UserRole {
+  SUPER_ADMIN
+  USER
+}
+
+enum WeddingRole {
+  ADMIN
+  VIEWER
+}
+
+enum WeddingStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum Side {
+  BRIDE
+  GROOM
+  BOTH
+}
+
+enum InviteStatus {
+  NOT_SENT
+  SENT
+  OPENED
+}
+
+enum RsvpStatus {
+  NO_REPLY
+  ATTENDING
+  NOT_ATTENDING
+  MAYBE
+}
+
+enum Lang {
+  EN
+  SI
+  TA
+}
+
+enum PhotoType {
+  MAIN
+  COVER
+  GALLERY
+}
+
+enum QuestionType {
+  TEXT
+  SINGLE_CHOICE
+  YES_NO
+}
+
+enum MessageKind {
+  INVITE
+  REMINDER
+  UPDATE
+}
+
+enum MessageChannel {
+  WHATSAPP_LINK
+  WHATSAPP_API
+  COPY
+}
+
+enum MessageStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+enum GuestSource {
+  ADMIN
+  IMPORT
+  PUBLIC
+}
+
+enum ChangedBy {
+  GUEST
+  ADMIN
+}
+
+// ───────────────────────────── Users & access ─────────────────────────────
+
+model User {
+  id           String    @id @default(cuid())
+  name         String
+  email        String    @unique // stored lower-cased
+  passwordHash String
+  role         UserRole  @default(USER)
+  isActive     Boolean   @default(true)
+  /// Bumped on password change / deactivation so existing sessions are rejected.
+  tokenVersion Int       @default(0)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  memberships     WeddingMember[]
+  weddingsCreated Wedding[]            @relation("WeddingCreatedBy")
+  weddingsUpdated Wedding[]            @relation("WeddingUpdatedBy")
+  rsvpChanges     RsvpHistory[]
+  messagesSent    MessageLog[]
+  activities      ActivityLog[]
+  resetTokens     PasswordResetToken[]
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  /// SHA-256 of the token sent by email; the raw token is never stored.
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model WeddingMember {
+  id        String      @id @default(cuid())
+  userId    String
+  weddingId String
+  role      WeddingRole @default(ADMIN)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wedding Wedding @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, weddingId])
+  @@index([weddingId])
+}
+
+// ───────────────────────────── Wedding (base template) ─────────────────────────────
+
+model Wedding {
+  id          String        @id @default(cuid())
+  /// 8 chars [a-z0-9], used in /i/<weddingCode>.
+  weddingCode String        @unique
+  /// Optional readable alias, e.g. "kasun-nethmi".
+  customSlug  String?       @unique
+  status      WeddingStatus @default(DRAFT)
+  publishedAt DateTime?
+
+  // a) Couple and family
+  brideFullName  String
+  groomFullName  String
+  brideShortName String
+  groomShortName String
+  sealInitials   String
+  bridePhone     String? // E.164
+  groomPhone     String? // E.164
+  showBridePhone Boolean @default(true)
+  showGroomPhone Boolean @default(true)
+
+  // b) Date and venue (UTC; displayed in `timezone`)
+  startAt           DateTime
+  endAt             DateTime?
+  timezone          String    @default("Asia/Colombo")
+  /// Set when date/time/venue changes after invites were sent (drives the "send an update" banner).
+  scheduleChangedAt DateTime?
+  venueName         String?
+  hallName          String?
+  address           String?
+  mapsUrl           String?
+  latitude          Float?
+  longitude         Float?
+  dressCode         String?
+
+  // f) Theme and design
+  themeKey        String  @default("ivory-gold")
+  accentColor     String?
+  /// { parentsBlessing, countdown, poruwa, gallery, timeline, map, calendar, rsvp, wishesWall, callButtons, dressCode }: boolean
+  sectionsEnabled Json
+
+  // e) Music
+  musicEnabled  Boolean @default(true)
+  musicTrackKey String?
+  musicFileUrl  String?
+  /// Storage key and original name of an uploaded MP3 (null when using a built-in track).
+  musicFileKey  String?
+  musicFileName String?
+  musicStartSec Int     @default(0)
+  musicVolume   Float   @default(0.6)
+
+  // g) Languages
+  defaultLang  Lang   @default(EN)
+  enabledLangs Lang[] @default([EN])
+
+  // h) RSVP settings
+  rsvpDeadline    DateTime?
+  allowMaybe      Boolean   @default(true)
+  defaultMaxSeats Int       @default(2)
+  allowPublicRsvp Boolean   @default(false)
+  /// [{ key: "veg", labels: { EN, SI, TA } }]
+  mealOptions     Json?
+  askMeal         Boolean   @default(false)
+  askDietary      Boolean   @default(false)
+  askWishes       Boolean   @default(true)
+  showWishesWall  Boolean   @default(false)
+
+  createdById String?
+  updatedById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  createdBy  User?             @relation("WeddingCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy  User?             @relation("WeddingUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  texts      WeddingText[]
+  events     Event[]
+  photos     Photo[]
+  guests     Guest[]
+  questions  RsvpQuestion[]
+  templates  MessageTemplate[]
+  members    WeddingMember[]
+  messages   MessageLog[]
+  activities ActivityLog[]
+
+  @@index([status])
+  @@index([createdById])
+  @@index([updatedById])
+}
+
+/// Per-language wedding texts. Missing values fall back to the wedding's default language.
+model WeddingText {
+  id              String   @id @default(cuid())
+  weddingId       String
+  lang            Lang
+  welcomeText     String?
+  invitationText  String?
+  parentsBlessing String?
+  brideParents    String?
+  groomParents    String?
+  closingNote     String?
+  rsvpIntro       String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  wedding Wedding @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+
+  @@unique([weddingId, lang])
+}
+
+model Event {
+  id           String    @id @default(cuid())
+  weddingId    String
+  sortOrder    Int       @default(0)
+  isPoruwa     Boolean   @default(false)
+  /// rings | poruwa | registration | reception | dinner | music | camera | car
+  icon         String    @default("rings")
+  startAt      DateTime
+  endAt        DateTime?
+  /// Optional; defaults to the wedding venue when empty.
+  place        String?
+  titles       Json
+  descriptions Json?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  wedding Wedding @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+
+  @@index([weddingId, sortOrder])
+}
+
+model Photo {
+  id          String    @id @default(cuid())
+  weddingId   String
+  type        PhotoType
+  url         String
+  /// Key in the storage provider, used for deletion. Null for external/placeholder images.
+  storageKey  String?
+  width       Int
+  height      Int
+  blurDataUrl String?
+  caption     String?
+  sortOrder   Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  wedding Wedding @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+
+  @@index([weddingId, type, sortOrder])
+}
+
+// ───────────────────────────── Guests & RSVP ─────────────────────────────
+
+model Guest {
+  id            String       @id @default(cuid())
+  weddingId     String
+  /// 12 chars [a-z0-9], cryptographically random, unique across the system.
+  guestCode     String       @unique
+  displayName   String
+  phoneE164     String?
+  side          Side         @default(BOTH)
+  groupName     String?
+  maxSeats      Int          @default(2)
+  lang          Lang?
+  notes         String?
+  source        GuestSource  @default(ADMIN)
+  inviteStatus  InviteStatus @default(NOT_SENT)
+  sentAt        DateTime?
+  firstOpenedAt DateTime?
+  lastOpenedAt  DateTime?
+  openCount     Int          @default(0)
+  /// Denormalised copy of Rsvp.status for fast filtering.
+  rsvpStatus    RsvpStatus   @default(NO_REPLY)
+  /// Denormalised: when the current reply was first given (null with no reply), for sorting.
+  repliedAt     DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  deletedAt     DateTime?
+
+  wedding  Wedding      @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  rsvp     Rsvp?
+  messages MessageLog[]
+
+  @@index([weddingId, inviteStatus])
+  @@index([weddingId, rsvpStatus])
+  @@index([weddingId, repliedAt])
+  @@index([weddingId, phoneE164])
+  @@index([weddingId, deletedAt])
+}
+
+model Rsvp {
+  id             String     @id @default(cuid())
+  guestId        String     @unique
+  status         RsvpStatus
+  /// 0 when not attending.
+  peopleCount    Int        @default(0)
+  mealChoice     String?
+  dietaryNotes   String?
+  wishesMessage  String?
+  wishesApproved Boolean    @default(false)
+  /// { [questionId]: string | boolean }
+  answers        Json?
+  changedBy      ChangedBy
+  submittedAt    DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  guest   Guest         @relation(fields: [guestId], references: [id], onDelete: Cascade)
+  history RsvpHistory[]
+
+  @@index([status])
+}
+
+model RsvpHistory {
+  id              String     @id @default(cuid())
+  rsvpId          String
+  status          RsvpStatus
+  peopleCount     Int
+  /// Full copy of the RSVP after this change.
+  snapshot        Json
+  changedBy       ChangedBy
+  changedByUserId String?
+  ip              String?
+  userAgent       String?
+  createdAt       DateTime   @default(now())
+
+  rsvp          Rsvp  @relation(fields: [rsvpId], references: [id], onDelete: Cascade)
+  changedByUser User? @relation(fields: [changedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([rsvpId, createdAt])
+  @@index([changedByUserId])
+}
+
+model RsvpQuestion {
+  id        String       @id @default(cuid())
+  weddingId String
+  type      QuestionType
+  labels    Json
+  /// For SINGLE_CHOICE: [{ key, labels: { EN, SI, TA } }]
+  options   Json?
+  required  Boolean      @default(false)
+  sortOrder Int          @default(0)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  wedding Wedding @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+
+  @@index([weddingId, sortOrder])
+}
+
+// ───────────────────────────── Messaging & logs ─────────────────────────────
+
+model MessageTemplate {
+  id        String      @id @default(cuid())
+  weddingId String
+  kind      MessageKind
+  lang      Lang
+  body      String      @db.Text
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  wedding Wedding @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+
+  @@unique([weddingId, kind, lang])
+}
+
+model MessageLog {
+  id                String         @id @default(cuid())
+  weddingId         String
+  guestId           String
+  kind              MessageKind
+  channel           MessageChannel
+  bodySnapshot      String         @db.Text
+  status            MessageStatus?
+  providerMessageId String?
+  /// Null for messages sent automatically by a provider.
+  sentByUserId      String?
+  /// Set when an admin uses "undo mark as sent".
+  undoneAt          DateTime?
+  createdAt         DateTime       @default(now())
+
+  wedding    Wedding @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  guest      Guest   @relation(fields: [guestId], references: [id], onDelete: Cascade)
+  sentByUser User?   @relation(fields: [sentByUserId], references: [id], onDelete: SetNull)
+
+  @@index([weddingId, createdAt])
+  @@index([guestId])
+  @@index([sentByUserId])
+  @@index([providerMessageId])
+}
+
+model ActivityLog {
+  id         String   @id @default(cuid())
+  weddingId  String?
+  userId     String?
+  /// e.g. "wedding.updated", "guest.imported", "rsvp.changed"
+  action     String
+  entityType String
+  entityId   String?
+  meta       Json?
+  createdAt  DateTime @default(now())
+
+  wedding Wedding? @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([weddingId, createdAt])
+  @@index([userId])
+}
+
+/// Built-in music library, managed by the Super Admin.
+model MusicTrack {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  title       String
+  url         String
+  /// Storage key when uploaded by a Super Admin; null for files shipped in /public/music.
+  storageKey  String?
+  durationSec Int?
+  /// License / attribution note shown to admins.
+  credit      String?
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
