@@ -22,14 +22,19 @@ export function LoginForm() {
   });
   const { errors } = form.formState;
 
-  const onSubmit = form.handleSubmit((values) => {
-    setError(null);
-    startTransition(async () => {
-      // On success the action redirects, so a result only comes back on failure.
-      const result = await loginAction(values);
-      if (!result.ok) setError(result.error);
-    });
-  });
+  const onSubmit = form.handleSubmit(
+    (values) => {
+      setError(null);
+      startTransition(async () => {
+        // On success the action redirects, so a result only comes back on failure.
+        const result = await loginAction(values);
+        if (!result.ok) setError(result.error);
+      });
+    },
+    // A new attempt with missing fields: drop the previous attempt's message, so only the
+    // field messages show.
+    () => setError(null),
+  );
 
   return (
     <form onSubmit={onSubmit} className="grid gap-4" noValidate>

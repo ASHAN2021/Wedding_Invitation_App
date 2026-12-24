@@ -61,8 +61,13 @@ server then checks the file, resizes it and moves it to its final place.
    **Public bucket**. Guests' phones load the images directly, without signing in.
 2. Optional: in the bucket's settings, set the upload size limit to `10 MB`. The app checks this
    too.
-3. From **Project Settings → API**, copy the **Project URL** and the **service_role** key. The
-   service_role key is a secret: put it only in Vercel's environment variables.
+3. Copy the **Project URL**: `https://<project-ref>.supabase.co`, nothing after `.co`. The
+   dashboard also shows a "REST URL" ending in `/rest/v1/`; that is a different address (the
+   app copes with it, but use the plain one).
+4. Under **Project Settings → API Keys → Secret keys**, create a secret key (`sb_secret_…`) and
+   copy it. It is a secret: put it only in Vercel's environment variables, never in chat or
+   email. The older `service_role` key (`eyJ…`, under "Legacy API Keys") also works; once the
+   app runs with the new key, **disable the legacy keys**.
 
 Settings:
 
@@ -70,7 +75,7 @@ Settings:
 STORAGE_PROVIDER=supabase
 STORAGE_BUCKET=wedding-media
 SUPABASE_URL=https://<project-ref>.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=<service_role key>
+SUPABASE_SERVICE_ROLE_KEY=<sb_secret_… key>
 ```
 
 Unfinished uploads stay under `tmp/` in the bucket. They are small. Delete that folder from the
@@ -146,22 +151,39 @@ Any SMTP service also works: `EMAIL_PROVIDER=smtp`, `SMTP_URL=smtp://user:pass@h
 
 ## 6. Create the Vercel project
 
-1. In [vercel.com](https://vercel.com), choose **Add New → Project** and import the GitHub
-   repository. Vercel detects Next.js. Keep the default build command (`npm run build`, which also
-   generates the Prisma client).
-2. Before the first deploy, open **Environment Variables** and add the variables below for
-   **Production**. Use your `.vercel.app` address for now; step 9 switches to your own domain.
+1. Sign up at [vercel.com](https://vercel.com) on the free Hobby plan with **Continue with
+   Google** or **Continue with GitHub**. Signing up with an email address may ask for SMS
+   verification, which Vercel does not offer for Sri Lankan numbers.
+2. Choose **Add New → Project**. If you signed up with Google, click **Continue with GitHub** to
+   let Vercel see the repository: choose **Only select repositories** and pick this one. Then
+   click **Import**. Vercel detects Next.js; leave Root Directory (`./`) and **Build and Output
+   Settings** as they are.
+3. **Choose the public address.** The project name decides the `.vercel.app` address, and
+   common names are often taken by someone else. After the first deploy, open the project's
+   **Settings → Domains**: you need an address that ends in `.vercel.app` **without** your team
+   name. The long address with the team name in it (`…-<team>-projects.vercel.app`) asks
+   visitors to sign in to Vercel, so guests cannot use it. If there is no short one, click **Add
+   Domain** there and add a free `<something-distinctive>.vercel.app`.
+4. Create the value for `AUTH_SECRET` on your computer (this only prints it):
+
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+   ```
+
+5. Before the first deploy, open **Environment Variables** and add the variables below. Leave
+   **Environments** as "Production and Preview". **Do not use "Import .env"** with your
+   `.env.local`: it holds your local settings. §9 later switches to your own domain.
 
    | Variable                              | Value                                                                  |
    | ------------------------------------- | ---------------------------------------------------------------------- |
-   | `DATABASE_URL`                        | pooled connection string (step 2)                                      |
+   | `DATABASE_URL`                        | pooled connection string (§2)                                          |
    | `DIRECT_URL`                          | direct connection string (only needed if migrations run on Vercel, §7) |
-   | `AUTH_SECRET`                         | a new random value: `npx auth secret` or `openssl rand -base64 32`     |
+   | `AUTH_SECRET`                         | the value from step 4                                                  |
    | `AUTH_URL`                            | `https://<project>.vercel.app`                                         |
    | `NEXT_PUBLIC_APP_URL`                 | `https://<project>.vercel.app`                                         |
-   | `STORAGE_*` / `SUPABASE_*`            | from step 3                                                            |
-   | `UPSTASH_REDIS_REST_URL` / `_TOKEN`   | from step 4                                                            |
-   | `EMAIL_PROVIDER`, `RESEND_API_KEY`, … | from step 5, or leave out                                              |
+   | `STORAGE_*` / `SUPABASE_*`            | from §3                                                                |
+   | `UPSTASH_REDIS_REST_URL` / `_TOKEN`   | from §4                                                                |
+   | `EMAIL_PROVIDER`, `RESEND_API_KEY`, … | from §5, or leave out                                                  |
    | `WHATSAPP_PROVIDER`                   | `wame`                                                                 |
    | `DEFAULT_COUNTRY_CODE`                | `94`                                                                   |
    | `DEFAULT_TIMEZONE`                    | `Asia/Colombo`                                                         |
@@ -170,10 +192,20 @@ Any SMTP service also works: `EMAIL_PROVIDER=smtp`, `SMTP_URL=smtp://user:pass@h
    Do **not** add `SEED_ADMIN_PASSWORD` or `NODE_ENV`. The seed runs from your computer, and
    Vercel sets `NODE_ENV` itself.
 
-3. In **Settings → Functions**, set the **Function Region** to the region from step 1 (e.g.
-   Mumbai, `bom1`).
-4. Deploy. Pages that need the database will fail until steps 7 and 8 are done; that is
+   **Sensitive** (the lock toggle): turn it on for the secrets (`AUTH_SECRET`, `DATABASE_URL`,
+   `SUPABASE_SERVICE_ROLE_KEY`, `UPSTASH_REDIS_REST_TOKEN`) and leave it **off** for
+   `NEXT_PUBLIC_APP_URL`. Vercel refuses a locked `NEXT_PUBLIC_` variable, because those are
+   sent to the browser. A locked variable cannot be unlocked: remove it and add it again.
+
+6. Click **Create Project**. Pages that need the database fail until §7 and §8 are done; that is
    expected.
+7. Check the address (step 3). If it differs from what you entered, change `AUTH_URL` and
+   `NEXT_PUBLIC_APP_URL`. Both must be exactly the address guests will use: `https://`, no `/`
+   at the end. If they point at an address that isn't yours, signing in seems to work and then
+   lands on someone else's plain "404: This page could not be found".
+8. In the **project's** **Settings → Functions** (not the team settings, which list Billing and
+   Members), set the **Function Region** to the region from §1 (e.g. Mumbai, `bom1`).
+9. **Deployments → ⋯ → Redeploy**, with the build cache off.
 
 > `NEXT_PUBLIC_APP_URL` and the storage addresses are built into the app at build time (links,
 > security headers). After you change any of them, **redeploy** (Deployments → ⋯ → Redeploy).
@@ -191,11 +223,14 @@ Git Bash / macOS / Linux:
 DIRECT_URL="<direct connection string>" DATABASE_URL="<pooled connection string>" npm run db:deploy
 ```
 
-PowerShell:
+PowerShell (use **single** quotes, so a `$` in the password isn't swallowed):
 
 ```powershell
-$env:DIRECT_URL="<direct connection string>"; $env:DATABASE_URL="<pooled connection string>"; npm run db:deploy
+$env:DIRECT_URL='<direct connection string>'; $env:DATABASE_URL='<pooled connection string>'; npm run db:deploy
 ```
+
+Replace every `<…>` including the brackets, and the `[YOUR-PASSWORD]` part of Supabase's
+template including its square brackets.
 
 Close that terminal afterwards, so later commands don't touch production by mistake.
 
@@ -306,12 +341,18 @@ deploys. If the update contains a new migration, run step 7 first.
 
 ## Troubleshooting
 
-| Problem                                               | Fix                                                                                                             |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Every page shows "Something went wrong"               | Vercel → Deployments → Logs. Usually `DATABASE_URL` is wrong or the migrations (step 7) have not run.           |
-| Sign-in loops back to the login page                  | `AUTH_URL` must match the address in the browser exactly (https, no trailing slash); `AUTH_SECRET` must be set. |
-| "Too many attempts" at sign-in                        | The login limit is 5 tries per 15 minutes per address and email. Wait, or reset the password from Users.        |
-| Uploads fail with a network error                     | R2/S3 CORS is missing your exact site address; or the Supabase bucket is not public.                            |
-| Photos upload but don't show                          | The storage address is missing from the security policy: check `STORAGE_PUBLIC_URL` / `SUPABASE_URL`, redeploy. |
-| `prisma migrate deploy` hangs or times out            | `DIRECT_URL` must be the session/direct string, not the transaction pooler.                                     |
-| Invitation links point at `localhost` or `vercel.app` | Set `NEXT_PUBLIC_APP_URL` to your domain and redeploy.                                                          |
+| Problem                                                     | Fix                                                                                                                  |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Every page shows "Something went wrong"                     | Vercel → Deployments → Logs. Usually `DATABASE_URL` is wrong or the migrations (step 7) have not run.                |
+| Sign-in loops back to the login page                        | `AUTH_URL` must match the address in the browser exactly (https, no trailing slash); `AUTH_SECRET` must be set.      |
+| "Too many attempts" at sign-in                              | The login limit is 5 tries per 15 minutes per address and email. Wait, or reset the password from Users.             |
+| Uploads fail with a network error                           | R2/S3 CORS is missing your exact site address; or the Supabase bucket is not public.                                 |
+| Photos upload but don't show                                | The storage address is missing from the security policy: check `STORAGE_PUBLIC_URL` / `SUPABASE_URL`, redeploy.      |
+| `prisma migrate deploy` hangs or times out                  | `DIRECT_URL` must be the session/direct string, not the transaction pooler.                                          |
+| Invitation links point at `localhost` or `vercel.app`       | Set `NEXT_PUBLIC_APP_URL` to your domain and redeploy.                                                               |
+| After signing in: plain "404: This page could not be found" | `AUTH_URL` / `NEXT_PUBLIC_APP_URL` point at an address that isn't yours (§6 step 7).                                 |
+| Guests see a Vercel sign-in page                            | They have the long team address. Use the short public `.vercel.app` address or your domain (§6 step 3).              |
+| Vercel asks for SMS verification and refuses your number    | Sign up with Google or GitHub instead (§6 step 1).                                                                   |
+| `P1013 … scheme is not recognized`                          | The connection string doesn't start with `postgresql://`: a `<`, `[`, quote or space was pasted with it.             |
+| `P1000 Authentication failed`                               | Wrong database password, or the placeholder is still in the string. Reset it in Supabase (letters and numbers only). |
+| Forgot the Super Admin password                             | Run the seed again (§8) with the same email, a new `SEED_ADMIN_PASSWORD` and `SEED_DEMO_WEDDING=false`.              |

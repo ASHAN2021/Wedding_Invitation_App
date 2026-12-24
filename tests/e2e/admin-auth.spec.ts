@@ -23,6 +23,14 @@ test.describe("signed out", () => {
     );
     await expect(page.getByText("Incorrect email or password.")).toBeVisible();
     await expect(page).toHaveURL(/\/admin\/login/);
+    // What was typed stays, so it can be corrected.
+    await expect(page.getByLabel("Password")).toHaveValue("wrong-password-123");
+
+    // Trying again with an empty field shows only the field's message, not the old one.
+    await page.getByLabel("Password").fill("");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByText("Enter your password")).toBeVisible();
+    await expect(page.getByText("Incorrect email or password.")).toHaveCount(0);
   });
 
   test("forgot password explains when email is not set up", async ({ page }) => {
