@@ -14,7 +14,9 @@ function required(name: string): string {
   return value;
 }
 
-const base = () => `${required("SUPABASE_URL").replace(/\/$/, "")}/storage/v1`;
+// Only the project address counts: the dashboard also shows a "REST URL" ending in /rest/v1/,
+// which is easy to paste here by mistake.
+const base = () => `${new URL(required("SUPABASE_URL")).origin}/storage/v1`;
 const bucket = () => required("STORAGE_BUCKET");
 const encodeKey = (key: string) => key.split("/").map(encodeURIComponent).join("/");
 const auth = () => ({

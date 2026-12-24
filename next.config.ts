@@ -14,7 +14,12 @@ function storageImagePatterns(): URL[] {
       console.warn(`Ignoring invalid storage URL in next.config: ${base}`);
     }
   };
-  add(process.env.SUPABASE_URL, "/storage/v1/object/public");
+  // Supabase: only the project address counts (the dashboard's "REST URL" ends in /rest/v1/).
+  const supabase = process.env.SUPABASE_URL;
+  add(
+    supabase && URL.canParse(supabase) ? new URL(supabase).origin : supabase,
+    "/storage/v1/object/public",
+  );
   add(process.env.STORAGE_PUBLIC_URL, "");
   return urls;
 }
